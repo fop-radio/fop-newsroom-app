@@ -235,7 +235,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     ));
     if (draft == null || !mounted) return;
     if (_body.text.trim().isNotEmpty) {
-      final ok = await confirm(context, 'Replace your text?', 'The AI draft will replace the headline, standfirst and story text.', ok: 'Replace');
+      final ok = await confirm(context, 'Replace your text?', 'The new draft will replace the headline, standfirst and story text.', ok: 'Replace');
       if (!ok || !mounted) return;
     }
     setState(() {
@@ -246,7 +246,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
       _aiProvider = draft.provider;
       _aiModel = draft.model;
     });
-    showMessage(context, 'AI draft added. Check every fact before you submit.');
+    showMessage(context, 'Draft added. Check every fact before you submit.');
   }
 
   Future<void> _pickImage() async {
@@ -370,8 +370,8 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
     return [
       OutlinedButton.icon(
         onPressed: _busy ? null : _openAi,
-        icon: const Icon(Icons.auto_awesome, color: AppColors.orange),
-        label: const Text('Write with AI from my notes'),
+        icon: const Icon(Icons.edit_note),
+        label: const Text('Write story automatically from my notes'),
         style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
       ),
       gap,
@@ -452,7 +452,7 @@ class _StoryScreenState extends ConsumerState<StoryScreen> {
           labelText: 'Private sources & contacts',
           alignLabelWithHint: true,
           prefixIcon: Icon(Icons.lock_outline),
-          helperText: 'Only you and your desk editors see this. Never published, never sent to the AI.',
+          helperText: 'Only you and your desk editors see this. Never published, and never used for automatic writing.',
           helperMaxLines: 2,
         ),
       ),

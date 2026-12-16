@@ -15,7 +15,7 @@ class _Quote {
   }
 }
 
-/// Reporter fills in the facts; a free AI model turns them into a draft.
+/// Reporter fills in the facts; the gateway turns them into a draft.
 /// Pops with an [AiDraft] when the reporter chooses "Use this draft".
 class AiWriterScreen extends ConsumerStatefulWidget {
   const AiWriterScreen({super.key, this.style, this.desk, this.location});
@@ -114,7 +114,7 @@ class _AiWriterScreenState extends ConsumerState<AiWriterScreen> {
   Widget build(BuildContext context) {
     final config = ref.watch(configProvider).value ?? NewsroomConfig.fallback;
     return Scaffold(
-      appBar: AppBar(title: const Text('AI writer')),
+      appBar: AppBar(title: const Text('Story from my notes')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
@@ -126,8 +126,9 @@ class _AiWriterScreenState extends ConsumerState<AiWriterScreen> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: AppColors.navyTint, borderRadius: BorderRadius.circular(12)),
                 child: const Text(
-                  'The AI writes only from what you enter here, and keeps quotes word for word. '
-                  'Your private sources are never sent. Always check the draft before you submit it.',
+                  'Enter your notes in the form below and the story will be written automatically, using only '
+                  'what you enter here, with quotes kept word for word. Your private sources are not used. '
+                  'Always check the draft before you submit it.',
                   style: TextStyle(color: AppColors.navy),
                 ),
               ),
@@ -214,7 +215,7 @@ class _AiWriterScreenState extends ConsumerState<AiWriterScreen> {
                 onSelectionChanged: (s) => setState(() => _length = s.first),
               ),
               const SizedBox(height: 14),
-              const Text('AI model', style: TextStyle(fontWeight: FontWeight.w700)),
+              const Text('Writing mode', style: TextStyle(fontWeight: FontWeight.w700)),
               const SizedBox(height: 6),
               SegmentedButton<String>(
                 segments: const [
@@ -230,7 +231,7 @@ class _AiWriterScreenState extends ConsumerState<AiWriterScreen> {
                 style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
                 icon: _busy
                     ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-                    : const Icon(Icons.auto_awesome),
+                    : const Icon(Icons.edit_note),
                 label: Text(_busy ? 'Writing… (up to a minute)' : (_draft == null ? 'Write draft' : 'Write again')),
               ),
               if (_error != null) ...[
@@ -252,8 +253,6 @@ class _AiWriterScreenState extends ConsumerState<AiWriterScreen> {
         Row(
           children: [
             const Text('Draft', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppColors.navy)),
-            const Spacer(),
-            Text(d.provider, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
           ],
         ),
         const SizedBox(height: 10),

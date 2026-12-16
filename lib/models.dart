@@ -232,7 +232,7 @@ class Summary {
       );
 }
 
-/// Draft returned by the AI writer.
+/// Draft returned by automatic story writing.
 class AiDraft {
   AiDraft({required this.title, required this.subtitle, required this.bodyText, required this.provider, required this.model});
   final String title;

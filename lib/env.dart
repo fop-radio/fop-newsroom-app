@@ -2,7 +2,7 @@
 class Env {
   Env._();
 
-  /// The newsroom gateway (staff sign-in, stories, AI writer).
+  /// The newsroom gateway (staff sign-in, stories, automatic drafts).
   static const apiBase = String.fromEnvironment('NEWSROOM_API', defaultValue: 'https://newsroom.fopradios.top');
 
   /// Directus, only used to show images (/assets).
