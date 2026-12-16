@@ -1,0 +1,243 @@
+name: Build & Deploy
+
+# Every push to main builds the Android APK and deploys the PWA to GitHub Pages.
+# iOS is a manual job (Actions -> Build & Deploy -> Run workflow).
+#
+# Repository settings:
+#   Settings -> Pages -> Source: "GitHub Actions"
+#   Settings -> Secrets and variables -> Actions -> Variables:
+#     NEWSROOM_API   (required, e.g. https://newsroom.fopradios.top)
+#     CMS_BASE_URL   (required, e.g. https://cms.fopradios.top; images + app icon)
+#     APP_ORG        (optional, reverse domain, e.g. org.fopradio)
+#     APP_NAME       (optional, default "FOP Newsroom")
+#     WEB_BASE_HREF  (optional, "/" for a custom domain; default "/<repo>/")
+#   Secrets (optional, for a store-ready signed build):
+#     ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_ios:
+        description: "Build iOS (unsigned .ipa)"
+        type: boolean
+        default: false
+      build_android:
+        description: "Build Android"
+        type: boolean
+        default: true
+      deploy_web:
+        description: "Build & deploy PWA"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEWSROOM_API: ${{ vars.NEWSROOM_API }}
+  CMS_BASE_URL: ${{ vars.CMS_BASE_URL }}
+  APP_ORG: ${{ vars.APP_ORG || 'org.fopradio' }}
+  APP_NAME: ${{ vars.APP_NAME || 'FOP Newsroom' }}
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - run: flutter test
+
+  android:
+    needs: analyze
+    if: github.event_name == 'push' || inputs.build_android
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android platform files (keeps committed AndroidManifest.xml)
+        run: flutter create --no-pub --platforms=android --org "$APP_ORG" --project-name fop_newsroom .
+
+      - name: App label, minimum SDK 24, lint
+        run: |
+          sed -i "s/android:label=\"FOP Newsroom\"/android:label=\"${APP_NAME//\//\\/}\"/" android/app/src/main/AndroidManifest.xml
+          sed -i -E 's/minSdk = flutter\.minSdkVersion/minSdk = maxOf(24, flutter.minSdkVersion)/' android/app/build.gradle.kts
+          grep -q "checkReleaseBuilds" android/app/build.gradle.kts || \
+            sed -i '0,/^android {/s//android {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n/' android/app/build.gradle.kts
+
+      - name: Configure release signing
+        if: env.KEYSTORE_B64 != ''
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 --decode > android/app/upload-keystore.jks
+          {
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyPassword=$KEY_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "storeFile=upload-keystore.jks"
+          } > android/key.properties
+          python3 scripts/configure_android_signing.py
+
+      - run: flutter pub get
+
+      - name: App icon from the CMS station logo
+        run: |
+          python3 -m venv /tmp/iconenv && /tmp/iconenv/bin/pip install -q pillow
+          if /tmp/iconenv/bin/python scripts/make_icons.py "$CMS_BASE_URL"; then
+            python3 scripts/icon_config.py android > launcher_icons_ci.yaml
+            dart run flutter_launcher_icons -f launcher_icons_ci.yaml || echo "::warning::Icon generation failed; default icon kept."
+          else
+            echo "No logo in the CMS yet; keeping the default icon."
+          fi
+
+      - name: Build APK (one universal APK + per-phone-type APKs)
+        run: |
+          DEFINES="--dart-define=NEWSROOM_API=$NEWSROOM_API --dart-define=CMS_BASE_URL=$CMS_BASE_URL"
+          flutter build apk --release --build-number=${{ github.run_number }} $DEFINES --dart-define=APP_NAME="$APP_NAME"
+          mkdir -p out && cp build/app/outputs/flutter-apk/app-release.apk out/fop-newsroom-universal.apk
+          flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} $DEFINES --dart-define=APP_NAME="$APP_NAME"
+          for f in build/app/outputs/flutter-apk/app-*-release.apk; do
+            cp "$f" "out/fop-newsroom-$(basename "$f" | sed 's/^app-//; s/-release//')"
+          done
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: out/*.apk
+          retention-days: 30
+
+  web:
+    needs: analyze
+    if: github.event_name == 'push' || inputs.deploy_web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate web files
+        run: flutter create --no-pub --platforms=web --project-name fop_newsroom .
+
+      - run: flutter pub get
+
+      - name: App icon from the CMS station logo
+        run: |
+          python3 -m venv /tmp/iconenv && /tmp/iconenv/bin/pip install -q pillow
+          if /tmp/iconenv/bin/python scripts/make_icons.py "$CMS_BASE_URL"; then
+            python3 scripts/icon_config.py web > launcher_icons_ci.yaml
+            dart run flutter_launcher_icons -f launcher_icons_ci.yaml || echo "::warning::Icon generation failed; default icon kept."
+          else
+            echo "No logo in the CMS yet; keeping the default icon."
+          fi
+
+      - name: Build PWA
+        env:
+          BASE_HREF: ${{ vars.WEB_BASE_HREF || format('/{0}/', github.event.repository.name) }}
+        run: |
+          flutter build web --release --base-href "$BASE_HREF" \
+            --dart-define=NEWSROOM_API="$NEWSROOM_API" \
+            --dart-define=CMS_BASE_URL="$CMS_BASE_URL" \
+            --dart-define=APP_NAME="$APP_NAME"
+          python3 - <<'PY'
+          import json, os, re
+          name = os.environ.get("APP_NAME", "FOP Newsroom")
+          p = "build/web/manifest.json"
+          m = json.load(open(p))
+          m.update({"name": name, "short_name": "Newsroom", "description": "FOP Radio staff newsroom",
+                    "background_color": "#F7F8FB", "theme_color": "#000E5B", "orientation": "any"})
+          json.dump(m, open(p, "w"), indent=2)
+          h = "build/web/index.html"
+          s = open(h).read()
+          s = re.sub(r"<title>.*?</title>", f"<title>{name}</title>", s, flags=re.S)
+          s = re.sub(r'(name="apple-mobile-web-app-title" content=")[^"]*', r"\g<1>" + name, s)
+          s = re.sub(r'(name="description" content=")[^"]*', r"\g<1>FOP Radio staff newsroom", s)
+          s = s.replace("</head>", '  <meta name="robots" content="noindex">\n</head>')
+          open(h, "w").write(s)
+          PY
+          cp build/web/index.html build/web/404.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy-web:
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  ios:
+    needs: analyze
+    if: github.event_name == 'workflow_dispatch' && inputs.build_ios
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate iOS platform files
+        run: flutter create --no-pub --platforms=ios --org "$APP_ORG" --project-name fop_newsroom .
+      - run: flutter pub get
+      - name: Info.plist (name, camera and photo permissions)
+        run: |
+          P=ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NAME" $P
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Take photos for your news stories.'" $P || true
+          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'Add photos to your news stories.'" $P || true
+      - name: App icon from the CMS station logo
+        run: |
+          python3 -m venv /tmp/iconenv && /tmp/iconenv/bin/pip install -q pillow
+          if /tmp/iconenv/bin/python scripts/make_icons.py "$CMS_BASE_URL"; then
+            python3 scripts/icon_config.py ios > launcher_icons_ci.yaml
+            dart run flutter_launcher_icons -f launcher_icons_ci.yaml || echo "::warning::Icon generation failed; default icon kept."
+          fi
+      - name: Build (unsigned)
+        run: >
+          flutter build ios --release --no-codesign
+          --build-number=${{ github.run_number }}
+          --dart-define=NEWSROOM_API="$NEWSROOM_API"
+          --dart-define=CMS_BASE_URL="$CMS_BASE_URL"
+          --dart-define=APP_NAME="$APP_NAME"
+      - name: Package unsigned .ipa
+        run: |
+          mkdir -p Payload && cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qr fop-newsroom-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa
+          path: fop-newsroom-unsigned.ipa
+          retention-days: 14
